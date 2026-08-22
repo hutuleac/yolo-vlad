@@ -18,7 +18,7 @@ For each video, in `output/<video-stem>/`:
 |---|---|
 | `tracks.parquet` | One row per detected person per processed frame — the raw tracking output |
 | `signatures.parquet` | One colour signature per track — the input to identity resolution |
-| `annotated.mp4` | The clip with boxes, track IDs, movement trails, and zone outlines drawn on |
+| `annotated.mp4` | The clip with boxes, track IDs, movement trails, and zone outlines drawn on (skip with `--no-video`) |
 | `zones_check.png` | Your zone polygons rendered on a full-resolution frame — the correctness check |
 | `metrics.json` | Every scalar metric |
 | `charts/occupancy.png` | Staff/customer count over time |
@@ -50,18 +50,22 @@ For each video, in `output/<video-stem>/`:
 
 ## How it works
 
-Two stages, deliberately separate, writing an intermediate file between them.
+Two stages, deliberately separate, writing intermediate files between them.
 
 ```
-video ──▶ [ stage 1: track.py ] ──▶ tracks.parquet ──▶ [ stage 2+3: analyze.py ] ──▶ metrics + charts + summary
-             YOLO11 + ByteTrack           │                  pure functions over a DataFrame
-             (slow, GPU-bound)            │                  (fast, no model, no video)
-                                          └── annotated.mp4
+video ──▶ [ stage 1: track.py ] ──▶ tracks.parquet ─────▶ [ stages 2+3: analyze.py ] ──▶ metrics
+             YOLO11 + ByteTrack     └▶ signatures.parquet ─┘   filter ─▶ classify ─▶ identity      charts
+             (GPU-bound, 23 s)      └▶ annotated.mp4           pure functions over a DataFrame     summary
+                                       (optional)             (no model, no video, 0.8 s)
 ```
 
-**Why two stages:** tracking a 2-minute clip takes minutes; the analytics take seconds. Splitting them
-means you tune thresholds, redraw zones, and re-read the numbers without ever re-running the model —
-that is what `--analyze-only` is for, and it is the whole reason the parquet file exists.
+**Why two stages** — measured on the reference clip: tracking takes 23 s, the analytics take 0.8 s.
+Splitting them means you tune thresholds, redraw zones, and re-read the numbers without ever
+re-running the model. That is what `--analyze-only` is for, and the whole reason the parquet exists.
+
+**The order inside stage 2 is load-bearing** and enforced by `analyze_video`: filter → classify →
+resolve identities. A sub-`min_track_seconds` ghost that reaches identity resolution can be merged
+into a real person and inflate their numbers, so filtering happens exactly once, in `load_tracks`.
 
 ### Detection and tracking
 
@@ -279,8 +283,12 @@ plus the identity layer stayed.
 
 ### Deliberately not built
 
-Zone-drawing undo, multi-camera configs, OCR of the burned-in timestamp, cross-video
-re-identification, progress bars. Add them when the manual path actually hurts.
+Multi-camera configs, OCR of the burned-in timestamp, cross-video or cross-day re-identification,
+progress bars. Add them when the manual path actually hurts.
+
+Identity resolution works *within* a recording. Across days it would need a real ReID model
+(OSNet, CLIP embeddings) and would still struggle: this camera sees almost no faces, and clothing —
+the only signal it does see — is exactly what changes overnight.
 
 ## Tests
 
@@ -288,10 +296,20 @@ re-identification, progress bars. Add them when the manual path actually hurts.
 uv run pytest
 ```
 
-18 tests, all written before the code they check. `test_analyze.py` covers the analytics as pure functions over synthetic DataFrames — no video, no
-model. The load-bearing one is `test_dwell_from_time_not_rows`: it synthesises stride-3 gaps in
-`frame_idx` and asserts durations are still correct. That test is the canary for the entire
-stride-bookkeeping scheme.
+21 tests, all written before the code they check — and three of them caught real bugs in code that
+was already running. `test_analyze.py` covers the analytics as pure functions over synthetic
+DataFrames: no video, no model.
+
+The ones worth knowing:
+
+| Test | Why it exists |
+|---|---|
+| `test_dwell_from_time_not_rows` | Synthesises stride-3 gaps in `frame_idx` and asserts durations are still right. The canary for the entire stride-bookkeeping scheme. |
+| `test_adjacent_tracks_merge` | One track ends at 10.0, its successor starts at 10.2 — the ID-switch shape. This failed when written: the overlap guard was refusing exactly the merges it existed to allow. |
+| `test_seen_seconds_excludes_gaps` | A person seen 0-10 and 100-110 was on camera 20 s, not 110. Also failed when written. |
+| `test_ghost_track_cannot_join_a_person` | Pins the filter-before-identity ordering. |
+| `test_id_switch_within_a_second_does_not_inflate_occupancy` | Pins why occupancy counts tracks rather than resolved persons — and why passing the identity mapping through would be a no-op. |
+| `test_travel_is_normalised_by_height` | The perspective guard: the same 30 px of movement means different things for a near and a far box. |
 
 Stage 1 is verified visually via `annotated.mp4` and `zones_check.png` — model behaviour is not
 cheaply assertable.

@@ -15,17 +15,31 @@ ultralytics 8.4 (YOLO11 + ByteTrack) · supervision 0.30 (annotators) · opencv 
 
 After any dependency bump, re-run `uv run python verify_api.py` — it is the Phase 0 gate, not a test.
 
+## Commands
+
+```bash
+uv run pytest                                     # 21 tests, the project's test surface
+uv run python process.py <video> --draw-zones     # zone authoring (needs a display + a human)
+uv run python process.py <video-or-folder>        # track + analyse
+uv run python process.py <video> --analyze-only   # re-report from the parquet, ~1 s
+uv run python process.py <video> --no-video       # skip annotated.mp4 on long recordings
+uv run python verify_api.py <video>               # the Phase 0 dependency gate
+```
+
 ## Layout
 
 Four files, flat: `process.py` (CLI + `--draw-zones`), `track.py` (stage 1 → parquet + signatures), `analyze.py` (identity, roles, stages 2+3 → JSON/charts/md), `test_analyze.py`. Config in `config.yaml`. Results in `output/<video-stem>/`.
 
 Reporting lives in `analyze.py`. The zone click-tool is a flag on `process.py`, not its own file. Don't add files.
 
+**The order inside `analyze_video` is load-bearing: filter → classify → resolve identities.** A ghost track that reaches identity resolution can be merged into a real person and inflate their numbers. `test_ghost_track_cannot_join_a_person` pins it.
+
 ## Constraints
 
 - **Durations come from `video_time_s`, never row counts.** Rows are strided (`stride: 3`); thresholds are in seconds so they hold at any stride. `frame_idx` is stored too, but only for provenance.
 - **Ultralytics returns boxes in source coordinates** (verified: max x 1609.6 on a 2304-wide frame). Annotate the full-res frame, *then* resize the composited result to 1280 before writing. Resizing first puts boxes in a different space than the image.
 - **Zone clicks are captured on a scaled preview — divide by `scale` before storing.** `zones_check.png` re-renders the saved polygons at full resolution; that image is the check.
+- **Write the test first — it has paid off three times.** `test_adjacent_tracks_merge` and `test_seen_seconds_excludes_gaps` both failed on code that was already running and looked fine.
 - Person class only (`classes=[0]`). Chairs are static and cups ID-swap under ByteTrack; those counts carried no information.
 - Track filtering happens once, in `load_tracks()`. One filter point, so every metric counts the same population.
 - Zones are `staff_zone`, `customer_side`, `passersby` — `entrance` was renamed; people there pass by, they do not enter.
