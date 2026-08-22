@@ -3,7 +3,7 @@
 Batch CCTV analysis: person detection + tracking → per-zone occupancy, dwell, and staff/customer split.
 
 - Spec: `docs/superpowers/specs/2026-08-22-yolo-video-analytics-design.md`
-- Plan: `docs/superpowers/plans/2026-08-22-yolo-video-analytics-implementation.md` (6 gated phases; 0-2 done, plus an identity stage the plan did not anticipate)
+- Plan: `docs/superpowers/plans/2026-08-22-yolo-video-analytics-implementation.md` (6 gated phases, all complete, plus an identity stage the plan did not anticipate)
 
 ## Stack
 
@@ -32,6 +32,9 @@ Reporting lives in `analyze.py`. The zone click-tool is a flag on `process.py`, 
 - **`passersby` is where appearance dies.** The staircase is backlit by a hanging lamp, so everyone there is the same dark silhouette. Identity merging is gated to `staff` and `customer` roles for exactly this reason; masking overexposed pixels was tried and changed nothing. Passer-by counts are an upper bound.
 - **Zone alone cannot classify.** The counter standing spot and the top step are ~40 px apart under this camera. `customer` needs zone + dwell + travel (`customer_max_travel`, normalised by box height so perspective does not fake stillness).
 - **ByteTrack IDs are per-appearance, not per-person.** One staff member produced five track IDs on the reference clip. `resolve_identities()` merges them via colour signature plus a non-overlap-in-time constraint — two tracks alive at once are always two people. BoT-SORT+ReID was measured (14 tracks vs 16) and rejected: it patches flicker, it does not re-link a return.
+- **`stride: 3` is validated, not assumed** (Phase 3): vs stride 1 it is 2.8× faster, yields 87% fewer raw tracks, and a *longer* mean dwell. Don't "improve" it to stride 1 without re-running that experiment.
+- Reports never print `span_s` as dwell. `seen_s` sums a person's separate stretches; the span includes the gaps between them.
+- No `tabulate`. `_md_table()` in `analyze.py` writes the one markdown table by hand.
 - Device: `mps` if available, else `cpu`.
 
 ## Repo

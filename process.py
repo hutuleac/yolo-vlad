@@ -1,6 +1,6 @@
 """YOLO café video analytics — CLI.
 
-Phase 1: config + zone authoring (`--draw-zones`). Tracking and analysis land in later phases.
+    process.py <video-or-folder> [--draw-zones] [--analyze-only] [--frame-at N]
 """
 import argparse
 from pathlib import Path
@@ -64,6 +64,20 @@ def write_zones(zones: dict, path=CONFIG):
     path.write_text(head + "\n" + body)
 
 
+def render_zones_check(video: Path, zones: dict, frame=None, at_seconds: float = 45.0):
+    """The polygons drawn on a full-resolution frame. This image is the check — a polygon
+    in the wrong coordinate space is invisible in the YAML and obvious here."""
+    check = (frame if frame is not None else grab_frame(video, at_seconds)).copy()
+    for i, (name, pts) in enumerate(zones.items()):
+        p = np.array(pts, np.int32)
+        cv2.polylines(check, [p], True, COLORS[i % len(COLORS)], 3)
+        cv2.putText(check, name, tuple(p[0]), cv2.FONT_HERSHEY_SIMPLEX, 1.2,
+                    COLORS[i % len(COLORS)], 3)
+    out = output_dir(video) / "zones_check.png"
+    cv2.imwrite(str(out), check)
+    return out
+
+
 def draw_zones(video: Path, at_seconds: float):
     frame = grab_frame(video, at_seconds)
     h, w = frame.shape[:2]
@@ -111,29 +125,42 @@ def draw_zones(video: Path, at_seconds: float):
     if pending:
         print(f"missing: {', '.join(pending)} — re-run --draw-zones to redo all three")
 
-    check = frame.copy()  # the check renders at full resolution, not on the preview
-    for i, (name, pts) in enumerate(polys.items()):
-        p = np.array(pts, np.int32)
-        cv2.polylines(check, [p], True, COLORS[i % len(COLORS)], 3)
-        cv2.putText(check, name, tuple(p[0]), cv2.FONT_HERSHEY_SIMPLEX, 1.2,
-                    COLORS[i % len(COLORS)], 3)
-    out = output_dir(video) / "zones_check.png"
-    cv2.imwrite(str(out), check)
-    print(f"check this image: {out}")
+    print(f"check this image: {render_zones_check(video, polys, frame)}")
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("video", type=Path)
-    ap.add_argument("--draw-zones", action="store_true")
-    ap.add_argument("--frame-at", type=float, default=45.0, help="seconds into the video")
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("video", type=Path, help="a video file, or a folder of .mp4 files")
+    ap.add_argument("--draw-zones", action="store_true", help="click the zone polygons")
+    ap.add_argument("--analyze-only", action="store_true",
+                    help="skip tracking, re-read the existing parquet — the fast tuning loop")
+    ap.add_argument("--frame-at", type=float, default=45.0,
+                    help="seconds into the video for --draw-zones")
     args = ap.parse_args()
 
+    videos = sorted(args.video.glob("*.mp4")) if args.video.is_dir() else [args.video]
+    if not videos:
+        raise SystemExit(f"no .mp4 files in {args.video}")
+
     if args.draw_zones:
-        draw_zones(args.video, args.frame_at)
-    else:
-        import track
-        track.track_video(args.video, load_config(), output_dir(args.video))
+        draw_zones(videos[0], args.frame_at)
+        return
+
+    import analyze
+    cfg = load_config()
+    if not cfg.get("zones"):
+        raise SystemExit("no zones in config.yaml — run --draw-zones first")
+
+    for v in videos:
+        print(f"== {v.name}")
+        out = output_dir(v)
+        render_zones_check(v, cfg["zones"], at_seconds=args.frame_at)
+        if not args.analyze_only:
+            import track
+            track.track_video(v, cfg, out)
+        elif not (out / "tracks.parquet").exists():
+            raise SystemExit(f"{out / 'tracks.parquet'} not found — run without --analyze-only")
+        analyze.analyze_video(out, cfg)
 
 
 if __name__ == "__main__":

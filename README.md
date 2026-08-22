@@ -4,9 +4,9 @@ Batch analysis of café CCTV footage. Point it at a video (or a folder of them) 
 people-counting metrics, per-zone occupancy and dwell times, a staff-vs-customer split, charts,
 and a written summary — all computed locally, no footage leaves the machine.
 
-> **Status: under construction.** Tracking runs end-to-end and identity resolution works; the
-> reporting layer (`metrics.json`, charts, `summary.md`) is not written yet. See
-> [Project status](#project-status) for exactly what runs today.
+> **Status: working end to end.** All six phases are complete on the reference clip — tracking,
+> identity resolution, analytics, charts, and the written summary. See
+> [Project status](#project-status).
 
 ---
 
@@ -30,8 +30,9 @@ For each video, in `output/<video-stem>/`:
 
 **Solid numbers** — report these with confidence:
 
-- **Unique people**, split staff / customer / passer-by, after identity resolution merges the
-  tracks that belong to one person
+- **Unique people**, split staff / customer / passer-by / walk-through, after identity resolution
+  merges the tracks that belong to one person
+- **Repeat visitors** — people whose appearances are separated by more than `return_gap_seconds`
 - **Peak occupancy** and its timestamp
 - **Occupancy timeline** — person count per second, max within each 1-second bucket
 - **Dwell times** — per-person duration, plus a histogram and top dwellers
@@ -257,10 +258,10 @@ Built in gated phases; each one ends with a check that must pass before the next
 | 1 | `config.yaml` + `--draw-zones` | ✅ Done — zones drawn and checked |
 | 2 | `track.py` — stage 1 to parquet | ✅ Done — 1075 rows / 23 tracks / 43 s on `mps` |
 | — | Identity resolution + role classification | ✅ Done — 16 tracks → 12 people, staff resolves to 1 |
-| 3 | Stride 1 vs 3 validation experiment | ⬜ Next |
-| 4 | `test_analyze.py`, written first | ⬜ |
-| 5 | `analyze.py` — remaining analytics + report | ⬜ |
-| 6 | `process.py` CLI + clean end-to-end run | ⬜ |
+| 3 | Stride 1 vs 3 validation experiment | ✅ Done — `stride: 3` confirmed, 2.8× faster, fewer spurious tracks |
+| 4 | `test_analyze.py`, written first | ✅ Done — 18 tests, written before the code |
+| 5 | `analyze.py` — analytics + report | ✅ Done |
+| 6 | `process.py` CLI + clean end-to-end run | ✅ Done — 23 s to track, 0.8 s to re-analyse |
 
 Measured on the reference clip: BoT-SORT with ReID was compared against ByteTrack and gave 14
 tracks vs 16 — it patches flicker but cannot re-link someone who left and returned, so ByteTrack
@@ -277,14 +278,10 @@ re-identification, progress bars. Add them when the manual path actually hurts.
 ## Tests
 
 ```bash
-uv run python analyze.py   # assert-based self-check of the identity and visit rules
-uv run pytest              # once test_analyze.py exists (Phase 4)
+uv run pytest
 ```
 
-`analyze.py` carries a `_self_check()` covering the merge rule, the cannot-be-in-two-places rule,
-the untrusted-set rule, and the return-visit gap.
-
-`test_analyze.py` will cover the analytics as pure functions over synthetic DataFrames — no video, no
+18 tests, all written before the code they check. `test_analyze.py` covers the analytics as pure functions over synthetic DataFrames — no video, no
 model. The load-bearing one is `test_dwell_from_time_not_rows`: it synthesises stride-3 gaps in
 `frame_idx` and asserts durations are still correct. That test is the canary for the entire
 stride-bookkeeping scheme.

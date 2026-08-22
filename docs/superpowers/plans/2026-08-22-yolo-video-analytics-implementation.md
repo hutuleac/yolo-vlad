@@ -169,3 +169,33 @@ Corrections to the spec:
 Source clip confirmed: 2304×1296 @ 15.01 fps, 1829 frames (~122 s) — matches the spec.
 
 `verify_api.py` is kept as the regeneratable gate rather than deleted; re-run it after any dependency bump.
+
+---
+
+## Phase 3 results (2026-08-22) — GATE PASS, `stride: 3` stays the default
+
+Reference clip, `bytetrack.yaml` at defaults, `min_track_seconds: 1.0` applied to both runs.
+
+| | `stride: 3` | `stride: 1` |
+|---|---|---|
+| Wall clock (mps) | 20 s | 56 s |
+| Rows | 1075 | 3325 |
+| Tracks, raw | 23 | 43 |
+| Tracks, ≥ 1 s | 16 | 21 |
+| Mean dwell | 14.8 s | 12.0 s |
+| Median dwell | 6.4 s | 6.9 s |
+
+**Decision: keep `stride: 3`.** The predicted failure mode — stride 3 fragmenting IDs, showing up as
+more tracks and shorter dwell — did not appear. It went the other way: stride 1 produced 87% more
+raw tracks and a *shorter* mean dwell, because 3× the detection opportunities means 3× the spurious
+short tracks, and enough survive the 1 s filter to drag the mean down. Median dwell, the measure
+least sensitive to that tail, agrees within 7%.
+
+`track_buffer` was left at 30. Lowering it was the hedge against stale tracks re-attaching to a new
+person at 5 fps; since stride 3 shows *fewer* tracks rather than more, there is no fragmentation to
+correct. The residual risk is the opposite error — a wrong re-attachment merging two people into one
+track — which this experiment cannot detect. The identity layer's non-overlap-in-time constraint
+does not catch it either, because it operates on whole tracks.
+
+Caveat: this is one 122 s clip with ~12 people. A busier scene, where boxes overlap more, could
+still favour stride 1.
