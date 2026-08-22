@@ -129,6 +129,30 @@ change clothes. Across days it does not, and this camera sees almost no faces.
 
 ---
 
+## Results on the reference clip
+
+A 122 s clip of the counter, 2304×1296 at 15 fps. What a clean run produces, so you can tell
+whether your own run is behaving:
+
+```
+1075 rows, 23 tracks, 1829 frames read @ stride 3, 23s on mps
+12 people (9 passer_by, 1 staff, 1 customer, 1 walk_through) · peak 5 at 09:17:25 · 1 service episode
+```
+
+| | |
+|---|---|
+| Tracks after the 1 s filter | 16 |
+| People after identity resolution | 12 |
+| Staff | 1 person, split across 5 tracker IDs, 100.5 s on camera |
+| Customer | 1 person, 49.8 s standing at the counter |
+| Passers-by | 9, none merged — see the limitation below |
+| Full run / re-analysis | 23 s / 0.8 s |
+
+The staff row is the point of the identity layer: five tracker IDs, one person, and `seen_s` of
+100.5 s rather than the 121.7 s span that would include the gaps between their appearances.
+
+---
+
 ## Setup
 
 Requires [`uv`](https://docs.astral.sh/uv/) and macOS or Linux.

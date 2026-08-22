@@ -56,7 +56,7 @@ Reporting lives in `analyze.py`. The zone click-tool is a flag on `process.py`, 
 
 ## Repo
 
-Push to `origin` (`hutuleac/yolo-vlad`) at each phase checkpoint. Branch: `master`.
+Push to `origin` (`hutuleac/yolo-vlad`). Branch: `main` (renamed from `master`).
 
 `.gitignore` keeps `*.mp4`, `*.pt`, `output/`, and `.venv/` out — the reference clip is 17 MB and weights are bigger. Don't commit binaries. History was rewritten once to purge a committed clip; keep it that way.
 
