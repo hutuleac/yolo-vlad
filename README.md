@@ -233,6 +233,9 @@ State these alongside any number you hand to someone else:
 - **Repeat-customer detection is same-recording only.** It matches clothing, and `return_gap_seconds`
   has not been validated against a recording long enough for anyone to actually return.
 - **Reflections** in the glass fridge doors can produce spurious detections.
+- **Corrupt frames are skipped, not fatal** — the run continues and reports how many were lost.
+  Recovery waits for the decoder's next keyframe, so a single glitch costs a few seconds of
+  footage rather than the rest of the file. If the count is large, distrust that stretch.
 - **Service episodes are an approximation** and compound three separate sources of error.
 - **Staff classification is positional**, not identity-based. Someone who leans over the counter for
   a while can be misclassified.

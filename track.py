@@ -11,6 +11,10 @@ from ultralytics import YOLO
 
 OUT_WIDTH = 1280
 MIN_SIG_HEIGHT = 80  # source px; smaller boxes carry too few pixels for a stable histogram
+# A decoder only resyncs at the next keyframe, so the ceiling must exceed the GOP length:
+# measured, a 200 KB corruption in the reference clip needs 65 skips before frames return.
+# 150 is ~10 s at 15 fps. Too low and one glitch silently truncates the whole run.
+MAX_CONSECUTIVE_BAD = 150  # source px; smaller boxes carry too few pixels for a stable histogram
 ZONE_COLORS = [(0, 200, 255), (0, 255, 0), (255, 120, 0)]
 
 
@@ -58,14 +62,22 @@ def track_video(video_path: Path, cfg: dict, out_dir: Path, write_video: bool = 
 
     rows, frame_idx, t0 = [], 0, time.time()
     sigs = {}  # track_id -> [summed histogram, n]
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    bad, skipped = 0, 0
     while True:
         ok, frame = cap.read()
-        if not ok:
+        if not ok or frame is None:
+            # cap.read() reports a mid-file decode failure exactly as it reports EOF, so
+            # position is the only way to tell them apart. Seek past the bad frame and
+            # carry on; a long recording with one glitch must not truncate silently.
+            if total and frame_idx < total - 1 and bad < MAX_CONSECUTIVE_BAD:
+                bad += 1
+                skipped += 1
+                frame_idx += 1
+                cap.set(cv2.CAP_PROP_POS_FRAMES, frame_idx)
+                continue
             break
-        if frame is None:  # corrupt frame
-            print(f"warning: unreadable frame {frame_idx}, skipping")
-            frame_idx += 1
-            continue
+        bad = 0
         if frame_idx % stride == 0:
             r = model.track(frame, persist=True, classes=[0], conf=cfg["conf"],
                             imgsz=cfg["imgsz"], device=dev, tracker="bytetrack.yaml",
@@ -115,5 +127,6 @@ def track_video(video_path: Path, cfg: dict, out_dir: Path, write_video: bool = 
                   "sig": [(s / n).tolist() for s, n in sigs.values()]}
                  ).to_parquet(out_dir / "signatures.parquet", index=False)
     print(f"{len(df)} rows, {df.track_id.nunique()} tracks, "
-          f"{frame_idx} frames read @ stride {stride}, {time.time() - t0:.0f}s on {dev}")
+          f"{frame_idx} frames read @ stride {stride}, {time.time() - t0:.0f}s on {dev}"
+          + (f" — WARNING: {skipped} unreadable frames skipped" if skipped else ""))
     return path

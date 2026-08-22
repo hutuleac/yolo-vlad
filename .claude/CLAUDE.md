@@ -51,6 +51,7 @@ Reporting lives in `analyze.py`. The zone click-tool is a flag on `process.py`, 
 - No `tabulate`. `_md_table()` in `analyze.py` writes the one markdown table by hand.
 - **Occupancy counts tracks, and that is correct.** The bucket maxes over frames, and two tracks of one person can never share a frame — `resolve_identities` refuses to merge tracks overlapping in time. Passing the identity mapping into `occupancy_timeline` was tried and was a no-op.
 - `--no-video` skips `annotated.mp4` (~53 MB per 2 min; a full day would be ~12 GB). Metrics are unaffected.
+- **`cap.read()` reports a mid-file decode failure exactly as it reports EOF.** Position vs `CAP_PROP_FRAME_COUNT` is the only way to tell them apart — without that check one glitch truncates a day-long recording silently. `MAX_CONSECUTIVE_BAD` must exceed the GOP length, since decoders only resync at a keyframe (measured: 65 frames on the reference codec).
 - Device: `mps` if available, else `cpu`.
 
 ## Repo
