@@ -1,0 +1,55 @@
+model: yolo11s.pt
+imgsz: 1280            # inference size; source is 2304x1296
+conf: 0.30
+stride: 3              # process every Nth frame -> 5 fps effective
+anchor: bottom_center  # bottom_center | center - the point tested against zone polygons
+start_time: "2026-08-20 09:17"   # wall clock at video t=0, read off the burned-in OSD
+                                 # (optional; charts fall back to relative seconds)
+min_track_seconds: 1.0  # drop shorter tracks as detector noise / reflections
+staff_threshold: 0.5    # track is "staff" if >= this fraction of its frames fall in staff_zone
+staff_min_seconds: 1.5  # ...and it lasts at least this long (seconds, not rows - stride-independent)
+customer_min_seconds: 5.0  # dwell in customer_side below this is a walk-through, not a customer
+customer_max_travel: 1.0   # ...and a customer stands: anchor moves <= this many body-heights
+identity_threshold: 0.55   # colour-signature distance below which two tracks are one person
+return_gap_seconds: 300    # a gap longer than this makes the next appearance a repeat visit
+
+# Written by `process.py <video> --draw-zones`. Everything below this line is regenerated;
+# keep `zones:` last. staff_zone must cover the counter *surface* and its front edge,
+# not just the floor behind it - staff are occluded waist-down.
+zones:
+  staff_zone:
+  - [863, 17]
+  - [932, 151]
+  - [926, 290]
+  - [880, 347]
+  - [892, 498]
+  - [799, 544]
+  - [718, 579]
+  - [579, 660]
+  - [347, 631]
+  - [150, 591]
+  - [0, 538]
+  - [0, 1296]
+  - [2304, 1296]
+  - [2304, 17]
+  customer_side:
+  - [880, 347]
+  - [892, 498]
+  - [799, 544]
+  - [718, 579]
+  - [579, 660]
+  - [347, 631]
+  - [150, 591]
+  - [0, 538]
+  - [430, 610]
+  - [700, 520]
+  - [890, 300]
+  passersby:
+  - [0, 240]
+  - [620, 30]
+  - [880, 20]
+  - [890, 300]
+  - [700, 520]
+  - [430, 610]
+  - [150, 591]
+  - [0, 538]

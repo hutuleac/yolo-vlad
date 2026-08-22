@@ -4,8 +4,8 @@ Batch analysis of café CCTV footage. Point it at a video (or a folder of them) 
 people-counting metrics, per-zone occupancy and dwell times, a staff-vs-customer split, charts,
 and a written summary — all computed locally, no footage leaves the machine.
 
-> **Status: under construction.** Phase 0 (environment + API verification) is complete and green.
-> The pipeline itself (`process.py`, `track.py`, `analyze.py`) is not written yet. See
+> **Status: under construction.** Tracking runs end-to-end and identity resolution works; the
+> reporting layer (`metrics.json`, charts, `summary.md`) is not written yet. See
 > [Project status](#project-status) for exactly what runs today.
 
 ---
@@ -17,6 +17,7 @@ For each video, in `output/<video-stem>/`:
 | Artefact | What it is |
 |---|---|
 | `tracks.parquet` | One row per detected person per processed frame — the raw tracking output |
+| `signatures.parquet` | One colour signature per track — the input to identity resolution |
 | `annotated.mp4` | The clip with boxes, track IDs, movement trails, and zone outlines drawn on |
 | `zones_check.png` | Your zone polygons rendered on a full-resolution frame — the correctness check |
 | `metrics.json` | Every scalar metric |
@@ -29,7 +30,8 @@ For each video, in `output/<video-stem>/`:
 
 **Solid numbers** — report these with confidence:
 
-- **Unique visitors**, split staff vs customer (treat as an *upper bound*; ID switches inflate it)
+- **Unique people**, split staff / customer / passer-by, after identity resolution merges the
+  tracks that belong to one person
 - **Peak occupancy** and its timestamp
 - **Occupancy timeline** — person count per second, max within each 1-second bucket
 - **Dwell times** — per-person duration, plus a histogram and top dwellers
@@ -71,14 +73,52 @@ not the answers.
 
 ### Zones
 
-Three polygons, drawn once by clicking on a sample frame: `staff_zone`, `customer_side`, `entrance`.
+Three polygons, drawn once by clicking on a sample frame: `staff_zone`, `customer_side`, `passersby`.
 Each person's *anchor* point (box bottom-centre by default) is tested against them with
 `cv2.pointPolygonTest`.
 
-**Staff classification is a heuristic, not recognition:** a track is staff if at least
-`staff_threshold` (default 0.5) of its frames put its anchor inside `staff_zone` *and* it lasts at
-least `staff_min_seconds`. The duration guard exists so a sub-second ghost detection behind the
-counter can never be promoted to "a member of staff".
+### Roles — zone, then dwell, then movement
+
+Zone alone is not enough. Under a high oblique camera, the spot where a customer stands at the
+counter and the top step of the staircase behind them are ~40 px apart — no polygon separates
+those. So `classify_tracks` applies three conditions in order:
+
+| Role | Rule |
+|---|---|
+| `staff` | ≥ `staff_threshold` of frames inside `staff_zone`, lasting ≥ `staff_min_seconds` |
+| `passer_by` | majority of frames inside `passersby` |
+| `customer` | majority inside `customer_side`, dwell ≥ `customer_min_seconds`, **and** anchor travels ≤ `customer_max_travel` body-heights |
+| `walk_through` | in `customer_side` but failed one of the two customer conditions |
+
+The travel test is what distinguishes standing from crossing. It is normalised by box height, so a
+distant person is not scored as motionless merely for being small.
+
+The duration guard on `staff` exists so a sub-second ghost detection behind the counter can never
+be promoted to "a member of staff".
+
+### Identity — merging the tracks that are one person
+
+ByteTrack IDs are per-*appearance*, not per-person: step out of frame and you come back as a new
+`track_id`. On the reference clip one staff member produced five IDs.
+
+`resolve_identities` merges them back. Each track carries a colour signature — an HSV histogram of
+the upper body, averaged over the track's frames — and tracks are matched to the closest known
+person under two constraints:
+
+1. **Appearance:** histogram-intersection distance below `identity_threshold`.
+2. **Physics:** a person cannot overlap themselves in time. Two tracks alive at once are always two
+   people, however alike they look. This rules out most bad merges for free.
+
+Merging is applied only to `staff` and `customer` tracks. On the backlit staircase everyone is a
+dark silhouette against a lamp, so every signature matches every other — attempting it there merged
+a man with a bicycle into a girl in a yellow dress. Passers-by therefore each stay their own person,
+which is also what a pass-by count wants.
+
+`visits()` then splits each person's appearances into visits: a gap longer than
+`return_gap_seconds` starts a new one. That is the repeat-customer signal.
+
+This is clothing colour, not face recognition — it works *within* a recording, where people do not
+change clothes. Across days it does not, and this camera sees almost no faces.
 
 ---
 
@@ -127,8 +167,11 @@ uv run python process.py footage/
 ### Drawing zones
 
 `--draw-zones` opens a representative frame (`--frame-at 45` picks the second). Click vertices;
-`n` closes the current polygon and prompts for the next zone name; `q` writes them into
-`config.yaml` and exits.
+`u` undoes the last one; `n` closes the current polygon and moves to the next zone; `q` writes them
+into `config.yaml` and exits. The three zone names are fixed and drawn in order, so the tool never
+blocks on stdin — an `input()` prompt would freeze the OpenCV window on macOS.
+
+Only the block from `zones:` onward is rewritten, so the comments above it survive.
 
 **Then open `output/<stem>/zones_check.png` and actually look at it.** Every zone metric in the
 project inherits this file, and a mis-drawn polygon produces confident, wrong numbers rather than
@@ -151,11 +194,15 @@ start_time: "2026-08-20 09:17"   # wall clock at video t=0, read off the burned-
 min_track_seconds: 1.0  # drop shorter tracks as detector noise / reflections
 staff_threshold: 0.5    # track is staff if >= this fraction of frames fall in staff_zone
 staff_min_seconds: 1.5  # ...and it lasts at least this long
+customer_min_seconds: 5.0  # dwell in customer_side below this is a walk-through
+customer_max_travel: 1.0   # ...and a customer stands: anchor moves <= this many body-heights
+identity_threshold: 0.55   # colour-signature distance below which two tracks are one person
+return_gap_seconds: 300    # a longer gap makes the next appearance a repeat visit
 
 zones:
   staff_zone:    [[x, y], ...]
   customer_side: [[x, y], ...]
-  entrance:      [[x, y], ...]
+  passersby:     [[x, y], ...]
 ```
 
 The two knobs worth turning first are `conf` (raise it if glass-door reflections produce phantom
@@ -167,16 +214,20 @@ people) and `min_track_seconds` (raise it if unique visitors looks inflated).
 
 State these alongside any number you hand to someone else:
 
-- **ID switches under occlusion** split one person into several tracks. `min_track_seconds` removes
-  the fragments too short to matter; the rest inflate the count. **Unique visitors is an upper bound.**
-- **`entrance` is the least reliable zone.** People at the top of the stairs are ~60 px tall in
-  source and ~33 px at `imgsz: 1280` — near the detector's floor. Check that region specifically when
-  watching `annotated.mp4`.
+- **ID switches under occlusion** split one person into several tracks. Identity resolution merges
+  them back inside the shop; outside it does not. **Passer-by counts are an upper bound** — one
+  person walking past twice counts twice.
+- **The `passersby` zone is where appearance dies.** People on the staircase are backlit by a
+  hanging lamp and reduce to dark silhouettes; colour signatures there are meaningless. Masking the
+  overexposed pixels was tried and changed the grouping by exactly nothing.
+- **Repeat-customer detection is same-recording only.** It matches clothing, and `return_gap_seconds`
+  has not been validated against a recording long enough for anyone to actually return.
 - **Reflections** in the glass fridge doors can produce spurious detections.
 - **Service episodes are an approximation** and compound three separate sources of error.
 - **Staff classification is positional**, not identity-based. Someone who leans over the counter for
-  a while can be misclassified; someone who is inherently the same person across an ID switch is
-  classified twice.
+  a while can be misclassified.
+- **Everything right of the counter's floor edge is `staff_zone`** by design, including the far
+  walkway. Anyone crossing there is counted as staff.
 - All times are relative to video start unless `start_time` is set.
 
 ## Design decisions worth knowing
@@ -203,12 +254,17 @@ Built in gated phases; each one ends with a check that must pass before the next
 | Phase | What | State |
 |---|---|---|
 | 0 | Environment + API verification | ✅ Done — `verify_api.py` passes |
-| 1 | `config.yaml` + `--draw-zones` | ⬜ Next — needs a human at the keyboard |
-| 2 | `track.py` — stage 1 to parquet | ⬜ |
-| 3 | Stride 1 vs 3 validation experiment | ⬜ |
+| 1 | `config.yaml` + `--draw-zones` | ✅ Done — zones drawn and checked |
+| 2 | `track.py` — stage 1 to parquet | ✅ Done — 1075 rows / 23 tracks / 43 s on `mps` |
+| — | Identity resolution + role classification | ✅ Done — 16 tracks → 12 people, staff resolves to 1 |
+| 3 | Stride 1 vs 3 validation experiment | ⬜ Next |
 | 4 | `test_analyze.py`, written first | ⬜ |
-| 5 | `analyze.py` — analytics + report | ⬜ |
+| 5 | `analyze.py` — remaining analytics + report | ⬜ |
 | 6 | `process.py` CLI + clean end-to-end run | ⬜ |
+
+Measured on the reference clip: BoT-SORT with ReID was compared against ByteTrack and gave 14
+tracks vs 16 — it patches flicker but cannot re-link someone who left and returned, so ByteTrack
+plus the identity layer stayed.
 
 - **Spec:** `docs/superpowers/specs/2026-08-22-yolo-video-analytics-design.md`
 - **Plan:** `docs/superpowers/plans/2026-08-22-yolo-video-analytics-implementation.md`
@@ -221,10 +277,14 @@ re-identification, progress bars. Add them when the manual path actually hurts.
 ## Tests
 
 ```bash
-uv run pytest
+uv run python analyze.py   # assert-based self-check of the identity and visit rules
+uv run pytest              # once test_analyze.py exists (Phase 4)
 ```
 
-`test_analyze.py` covers the analytics as pure functions over synthetic DataFrames — no video, no
+`analyze.py` carries a `_self_check()` covering the merge rule, the cannot-be-in-two-places rule,
+the untrusted-set rule, and the return-visit gap.
+
+`test_analyze.py` will cover the analytics as pure functions over synthetic DataFrames — no video, no
 model. The load-bearing one is `test_dwell_from_time_not_rows`: it synthesises stride-3 gaps in
 `frame_idx` and asserts durations are still correct. That test is the canary for the entire
 stride-bookkeeping scheme.
