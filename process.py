@@ -132,6 +132,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("video", type=Path, help="a video file, or a folder of .mp4 files")
     ap.add_argument("--draw-zones", action="store_true", help="click the zone polygons")
+    ap.add_argument("--no-video", action="store_true",
+                    help="skip annotated.mp4 — it is ~53 MB per 2 min of footage")
     ap.add_argument("--analyze-only", action="store_true",
                     help="skip tracking, re-read the existing parquet — the fast tuning loop")
     ap.add_argument("--frame-at", type=float, default=45.0,
@@ -157,7 +159,7 @@ def main():
         render_zones_check(v, cfg["zones"], at_seconds=args.frame_at)
         if not args.analyze_only:
             import track
-            track.track_video(v, cfg, out)
+            track.track_video(v, cfg, out, write_video=not args.no_video)
         elif not (out / "tracks.parquet").exists():
             raise SystemExit(f"{out / 'tracks.parquet'} not found — run without --analyze-only")
         analyze.analyze_video(out, cfg)

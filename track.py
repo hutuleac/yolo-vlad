@@ -37,7 +37,7 @@ def signature(frame, box):
     return cv2.normalize(hist, hist, norm_type=cv2.NORM_L1).flatten()
 
 
-def track_video(video_path: Path, cfg: dict, out_dir: Path) -> Path:
+def track_video(video_path: Path, cfg: dict, out_dir: Path, write_video: bool = True) -> Path:
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         raise SystemExit(f"cannot open {video_path}")
@@ -51,9 +51,10 @@ def track_video(video_path: Path, cfg: dict, out_dir: Path) -> Path:
     box, label, trace = sv.BoxAnnotator(), sv.LabelAnnotator(), sv.TraceAnnotator()
     zones = {n: np.array(p, np.int32) for n, p in (cfg.get("zones") or {}).items()}
 
+    # ~53 MB per 2 minutes, so a full day would write ~12 GB. Optional for long recordings.
     out_size = (OUT_WIDTH, round(h * OUT_WIDTH / w))
-    writer = cv2.VideoWriter(str(out_dir / "annotated.mp4"),
-                             cv2.VideoWriter_fourcc(*"mp4v"), fps / stride, out_size)
+    writer = (cv2.VideoWriter(str(out_dir / "annotated.mp4"), cv2.VideoWriter_fourcc(*"mp4v"),
+                              fps / stride, out_size) if write_video else None)
 
     rows, frame_idx, t0 = [], 0, time.time()
     sigs = {}  # track_id -> [summed histogram, n]
@@ -85,6 +86,10 @@ def track_video(video_path: Path, cfg: dict, out_dir: Path) -> Path:
                         acc[0] += s
                         acc[1] += 1
 
+            if writer is None:
+                frame_idx += 1
+                continue
+
             # annotate at source resolution, then resize — boxes are in source coordinates
             canvas = frame.copy()
             for i, (name, poly) in enumerate(zones.items()):
@@ -99,7 +104,8 @@ def track_video(video_path: Path, cfg: dict, out_dir: Path) -> Path:
         frame_idx += 1
 
     cap.release()
-    writer.release()
+    if writer is not None:
+        writer.release()
 
     df = pd.DataFrame(rows, columns=["frame_idx", "video_time_s", "track_id", "confidence",
                                      "x1", "y1", "x2", "y2"])

@@ -35,6 +35,8 @@ Reporting lives in `analyze.py`. The zone click-tool is a flag on `process.py`, 
 - **`stride: 3` is validated, not assumed** (Phase 3): vs stride 1 it is 2.8× faster, yields 87% fewer raw tracks, and a *longer* mean dwell. Don't "improve" it to stride 1 without re-running that experiment.
 - Reports never print `span_s` as dwell. `seen_s` sums a person's separate stretches; the span includes the gaps between them.
 - No `tabulate`. `_md_table()` in `analyze.py` writes the one markdown table by hand.
+- **Occupancy counts tracks, and that is correct.** The bucket maxes over frames, and two tracks of one person can never share a frame — `resolve_identities` refuses to merge tracks overlapping in time. Passing the identity mapping into `occupancy_timeline` was tried and was a no-op.
+- `--no-video` skips `annotated.mp4` (~53 MB per 2 min; a full day would be ~12 GB). Metrics are unaffected.
 - Device: `mps` if available, else `cpu`.
 
 ## Repo

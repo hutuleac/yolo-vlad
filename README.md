@@ -24,7 +24,7 @@ For each video, in `output/<video-stem>/`:
 | `charts/occupancy.png` | Staff/customer count over time |
 | `charts/dwell_hist.png` | Distribution of how long people stayed |
 | `charts/zones.png` | Per-zone entry counts and mean dwell |
-| `summary.md` | Headline numbers, chart references, and stated caveats |
+| `summary.md` | Headline numbers, longest-on-camera table, chart references, and stated caveats |
 
 ### The metrics
 
@@ -37,6 +37,8 @@ For each video, in `output/<video-stem>/`:
 - **Occupancy timeline** — person count per second, max within each 1-second bucket
 - **Dwell times** — per-person duration, plus a histogram and top dwellers
 - **Per-zone analytics** — entry events and mean dwell inside each named zone
+- **Longest on camera** — who to go back to the video for, with the number of tracker IDs each
+  person was split across before identity resolution merged them
 
 **Soft number** — flagged as approximate in the summary:
 
@@ -161,6 +163,9 @@ uv run python process.py video.mp4
 # 3. Re-analyse without re-running the model — the fast tuning loop
 uv run python process.py video.mp4 --analyze-only
 
+# Long recording? Skip the annotated video — it costs ~53 MB per 2 minutes
+uv run python process.py all-day.mp4 --no-video
+
 # Batch: every .mp4 in a folder
 uv run python process.py footage/
 ```
@@ -229,6 +234,8 @@ State these alongside any number you hand to someone else:
   a while can be misclassified.
 - **Everything right of the counter's floor edge is `staff_zone`** by design, including the far
   walkway. Anyone crossing there is counted as staff.
+- **`return_gap_seconds` has never fired in practice.** The reference clip is 122 s, so nobody
+  returns. Repeat-visitor detection is unit-tested but has no real-world evidence behind it yet.
 - All times are relative to video start unless `start_time` is set.
 
 ## Design decisions worth knowing

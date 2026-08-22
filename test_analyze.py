@@ -71,6 +71,25 @@ def test_occupancy_max_within_second():
     assert tl.loc[tl.second == 1, "total"].iloc[0] == 2
 
 
+def test_id_switch_within_a_second_does_not_inflate_occupancy():
+    """One person, two sequential track IDs inside the same second, is still one person.
+    Holds because the bucket maxes over frames and the two tracks never share one."""
+    df = pd.concat([rows(1, [1.0, 1.2], 50, 50), rows(2, [1.4, 1.8], 50, 50)])
+    assert analyze.occupancy_timeline(df).total.max() == 1
+
+
+def test_two_people_in_one_frame_count_twice():
+    df = pd.concat([rows(1, [1.0, 1.2], 50, 50), rows(2, [1.0, 1.2], 60, 50)])
+    assert analyze.occupancy_timeline(df).total.max() == 2
+
+
+def test_top_dwellers_ranked_by_time_on_camera():
+    people = pd.DataFrame({"person_id": [1, 2, 3], "seen_s": [5.0, 40.0, 12.0],
+                           "role": ["customer", "customer", "passer_by"]})
+    top = analyze.top_dwellers(people, n=2)
+    assert list(top.person_id) == [2, 3]
+
+
 def test_peak_equals_timeline_max():
     df = pd.concat([rows(1, [0.0, 1.2, 2.0], 50, 50), rows(2, [1.2, 2.0], 60, 50)])
     tl = analyze.occupancy_timeline(df)

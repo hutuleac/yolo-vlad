@@ -90,7 +90,12 @@ def classify_tracks(df, zones, cfg):
 
 def occupancy_timeline(df, roles=None):
     """People per second, taking the max within each 1-second bucket so a brief spike
-    survives; averaging would hide exactly the moment worth seeing."""
+    survives; averaging would hide exactly the moment worth seeing.
+
+    Counting tracks rather than resolved persons is safe here: the bucket takes the max
+    over frames, and two tracks belonging to one person can never share a frame because
+    `resolve_identities` refuses to merge tracks that overlap in time.
+    """
     d = df.assign(second=df.video_time_s.astype(int))
 
     def per_second(frame):
@@ -105,6 +110,11 @@ def occupancy_timeline(df, roles=None):
             counts = per_second(r[r.role == want])
             tl[column] = tl.second.map(counts).fillna(0).astype(int)
     return tl
+
+
+def top_dwellers(people, n=5):
+    """The people who spent longest on camera — the ones worth going back to the video for."""
+    return people.sort_values("seen_s", ascending=False).head(n)
 
 
 def peak_occupancy(timeline):
@@ -250,7 +260,8 @@ def _md_table(frame, index_name):
     """ponytail: three lines instead of a tabulate dependency for one table."""
     head = f"| {index_name} | " + " | ".join(frame.columns) + " |"
     rule = "|---" * (len(frame.columns) + 1) + "|"
-    body = [f"| {i} | " + " | ".join(f"{v:g}" for v in r) + " |"
+    fmt = lambda v: f"{v:g}" if isinstance(v, (int, float, np.number)) else str(v)
+    body = [f"| {i} | " + " | ".join(fmt(v) for v in r) + " |"
             for i, r in zip(frame.index, frame.to_numpy())]
     return "\n".join([head, rule, *body])
 
@@ -338,6 +349,7 @@ def analyze_video(out_dir, cfg):
         "customer_seconds_median": float(customers.seen_s.median()) if len(customers) else 0.0,
         "zones": zstats.to_dict("index"),
         "service_episodes": {"count": episodes, "total_seconds": round(episode_seconds, 1)},
+        "top_dwellers": top_dwellers(people).round(1).to_dict("records"),
     }
     (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2))
     _charts(out_dir, timeline, people, zstats, start_time)
@@ -363,6 +375,14 @@ def analyze_video(out_dir, cfg):
 ## Per zone
 
 {_md_table(zstats.round(1), 'zone')}
+
+## Longest on camera
+
+{_md_table(top_dwellers(people).set_index('person_id')[['role', 'tracks', 'visits', 'seen_s']].round(1), 'person')}
+
+`tracks` is how many tracker IDs that person was split across before identity resolution
+merged them — a number worth watching, since a high count on a short `seen_s` means the
+detector kept losing them.
 
 ![occupancy](charts/occupancy.png)
 ![dwell](charts/dwell_hist.png)
